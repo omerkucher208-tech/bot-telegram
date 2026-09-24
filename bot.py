@@ -1,1028 +1,1472 @@
-import telebot
-from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
-from datetime import datetime, timezone, timedelta
-import json
-import os
-import threading
-import time
-
-TOKEN = "8907668852:AAH59npIG51HKXqe8wmdwydpwK4_wZChXzY"
-ADMIN_ID = 8832347891
-CHANNELS = ["@TURSE_INFO", "@TORSEII"]
-ADMIN_USERNAME = "@T_U_R_S_E"
-
-bot = telebot.TeleBot(TOKEN)
-DATA_FILE = "bot_data.json"
-
-def load_data():
-    if os.path.exists(DATA_FILE):
-        try:
-            with open(DATA_FILE, "r", encoding="utf-8") as f:
-                content = f.read().strip()
-                if content:
-                    return json.loads(content)
-        except Exception as e:
-            print(f"Error loading data: {e}")
-            
-    return {
-        "points": {},
-        "last_bonus": {},
-        "last_free": {},
-        "used_codes": {},
-        "global_used_codes": [],
-        "vip": {},
-        "vip_expiry": {},
-        "bonus_points_earned": {},
-        "total_gifts_claimed": {},
-        "total_requests": {},
-        "sent_points_count": {}
-    }
-
-db = load_data()
-
-def save_data_to_file():
-    data = {
-        "points": {str(k): v for k, v in user_points.items()},
-        "last_bonus": {str(k): v for k, v in last_bonus_date.items()},
-        "last_free": {str(k): v for k, v in last_free_date.items()},
-        "used_codes": {str(k): v for k, v in used_codes_data.items()},
-        "global_used_codes": global_used_codes,
-        "vip": {str(k): v for k, v in vip_users.items()},
-        "vip_expiry": {str(k): v for k, v in vip_expiry_date.items()},
-        "bonus_points_earned": {str(k): v for k, v in bonus_points_earned.items()},
-        "total_gifts_claimed": {str(k): v for k, v in total_gifts_claimed.items()},
-        "total_requests": {str(k): v for k, v in total_requests.items()},
-        "sent_points_count": {str(k): v for k, v in sent_points_count.items()}
-    }
-    try:
-        with open(DATA_FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=4)
-    except Exception as e:
-        print(f"Error saving data: {e}")
-
-user_points = {int(k): v for k, v in db.get("points", {}).items()}
-last_bonus_date = {int(k): v for k, v in db.get("last_bonus", {}).items()}
-last_free_date = {int(k): v for k, v in db.get("last_free", {}).items()}
-used_codes_data = {int(k): v for k, v in db.get("used_codes", {}).items()}
-global_used_codes = db.get("global_used_codes", [])
-vip_users = {int(k): v for k, v in db.get("vip", {}).items()}
-vip_expiry_date = {int(k): v for k, v in db.get("vip_expiry", {}).items()}
-bonus_points_earned = {int(k): v for k, v in db.get("bonus_points_earned", {}).items()}
-total_gifts_claimed = {int(k): v for k, v in db.get("total_gifts_claimed", {}).items()}
-total_requests = {int(k): v for k, v in db.get("total_requests", {}).items()}
-sent_points_count = {int(k): v for k, v in db.get("sent_points_count", {}).items()}
-
-user_states = {}
-user_temp_data = {}
-iraq_tz = timezone(timedelta(hours=3))
-
-def check_user_membership(user_id):
-    for channel in CHANNELS:
-        try:
-            member = bot.get_chat_member(channel, user_id)
-            if member.status not in ['member', 'administrator', 'creator']:
-                return False
-        except:
-            return False  
-    return True
-
-def show_force_sub_message(chat_id):
-    text = (
-        "⚠️ **بۆ بەکارئینانا بۆتی، پێدڤیە بەری هەر شتەکی جۆینێ هەردوو کەناڵێن مە ببی!**\n\n"
-        "👇 تکایە سەرەتا جۆینێ کەناڵان بکە، پاشان دوگمەیا (پشکنینا جۆینبوونێ) کلیک بکە:"
-    )
-    markup = InlineKeyboardMarkup()
-    markup.add(InlineKeyboardButton("JOIN 🌐 (TURSE_INFO)", url="https://t.me/TURSE_INFO"))
-    markup.add(InlineKeyboardButton("JOIN 🌐 (TORSEII)", url="https://t.me/TORSEII"))
-    markup.add(InlineKeyboardButton("✅ پشکنینا جۆینبوونێ (Check)", callback_data="check_membership"))
-    try:
-        bot.send_message(chat_id, text, reply_markup=markup, parse_mode="Markdown")
-    except:
-        pass
-
-def background_vip_checker():
-    while True:
-        try:
-            now = datetime.now(iraq_tz)
-            for uid, is_vip in list(vip_users.items()):
-                if is_vip:
-                    exp_str = vip_expiry_date.get(uid)
-                    if exp_str:
-                        exp_time = datetime.fromisoformat(exp_str)
-                        if now >= exp_time:
-                            vip_users[uid] = False
-                            vip_expiry_date.pop(uid, None)
-                            save_data_to_file()
-                            try:
-                                bot.send_message(uid, "⚠️ **تێبینییا VIP:**\nماوەیا VIP یا حەفتییا تە تەواو بوو.")
-                            except:
-                                pass
-        except Exception as e:
-            print(f"Error in background checker: {e}")
-        time.sleep(3600)
-
-threading.Thread(target=background_vip_checker, daemon=True).start()
-
-@bot.message_handler(commands=['start'])
-def send_welcome(message):
-    user_id = message.from_user.id
-    
-    if not check_user_membership(user_id):
-        show_force_sub_message(message.chat.id)
-        return
-
-    if user_id not in user_points:
-        user_points[user_id] = 0
-        save_data_to_file()
-        
-    user_states[user_id] = None
-    show_main_menu(message.chat.id, message.message_id if hasattr(message, 'message_id') else None, is_new=True)
-
-def show_main_menu(chat_id, message_id=None, is_new=False):
-    user_id = chat_id
-    points = user_points.get(user_id, 0)
-    
-    text = (
-        "💎 - بەخێرهاتن بۆ بۆتا دەنگدانا کوردی\n"
-        f"💰 - پۆینتێن تە: {points}\n\n"
-        "- تکایە یەکێ ژ وان یێن خوارێ هەڵبژێرە:"
-    )
-    
-    markup = InlineKeyboardMarkup()
-    markup.add(InlineKeyboardButton("🎁 بەشێ فەیک", callback_data="menu_fake"))
-    markup.add(InlineKeyboardButton("⭐ کڕینا بەشێ VIP (1200 پۆینت / 1 حەفتە)", callback_data="buy_vip_menu"))
-    markup.add(InlineKeyboardButton("بەشێ vip", callback_data="vip"))
-    markup.add(InlineKeyboardButton("🧠🫂 کۆمکرنا پوینتان", callback_data="collect_points_menu"))
-    markup.add(InlineKeyboardButton("💾 زانیاری دەربارەی ئەکاونت", callback_data="account_info"))
-    markup.add(InlineKeyboardButton("🛒 کڕینا پۆینتان", callback_data="buy_points"))
-    
-    if is_new:
-        try:
-            bot.send_message(chat_id, text, reply_markup=markup)
-        except:
-            pass
-    else:
-        try:
-            bot.edit_message_text(text, chat_id, message_id, reply_markup=markup)
-        except:
-            try:
-                bot.send_message(chat_id, text, reply_markup=markup)
-            except:
-                pass
-
-@bot.callback_query_handler(func=lambda call: True)
-def callback_handler(call):
-    user_id = call.from_user.id
-
-    if call.data == "check_membership":
-        if check_user_membership(user_id):
-            bot.answer_callback_query(call.id, "✅ سوپاس، تە جۆینێ هەردوو کەناڵان کر!", show_alert=True)
-            if user_id not in user_points:
-                user_points[user_id] = 0
-                save_data_to_file()
-            show_main_menu(call.message.chat.id, call.message.message_id, is_new=False)
-        else:
-            bot.answer_callback_query(call.id, "❌ هێشتا تە جۆینێ هەردوو کەناڵان نەکریە!", show_alert=True)
-        return
-
-    if not check_user_membership(user_id):
-        bot.answer_callback_query(call.id, "⚠️ پێدڤیە سەرەتا جۆینێ هەردوو کەناڵان ببی!", show_alert=True)
-        show_force_sub_message(call.message.chat.id)
-        return
-
-    if user_id not in user_points:
-        user_points[user_id] = 0
-        save_data_to_file()
-
-    if call.data == "buy_vip_menu":
-        is_vip = vip_users.get(user_id, False)
-        if is_vip:
-            bot.answer_callback_query(call.id, "⭐ تو نوکە ئەندامێ VIP یی و ئەکاونتێ تە فعالە!", show_alert=True)
-            return
-            
-        text = "⭐ **پشتڕاستکرنا کڕینا VIP**\n\nئایا تو دخوازی **1200 پۆینت** بڕی و بووە خاوەن VIP بۆ ماوەیا 1 حەفتێ؟"
-        markup = InlineKeyboardMarkup()
-        markup.add(
-            InlineKeyboardButton("✅ Yes (بەڵێ)", callback_data="confirm_buy_vip"),
-            InlineKeyboardButton("❌ No (نەخێر)", callback_data="back_home")
-        )
-        try:
-            bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup, parse_mode="Markdown")
-        except:
-            pass
-        return
-
-    elif call.data == "confirm_buy_vip":
-        is_vip = vip_users.get(user_id, False)
-        if is_vip:
-            bot.answer_callback_query(call.id, "⭐ تو نوکە ئەندامێ VIP یی!", show_alert=True)
-            return
-
-        current_points = user_points.get(user_id, 0)
-        if current_points >= 1200:
-            user_points[user_id] = current_points - 1200
-            vip_users[user_id] = True
-            vip_expiry_date[user_id] = (datetime.now(iraq_tz) + timedelta(days=7)).isoformat()
-            save_data_to_file()
-            bot.answer_callback_query(call.id, "🎉 پیرۆزە! 1200 پۆینت هاتە بڕین و تو بۆ ماوەیا 1 حەفتی بوویە خاوەن VIP ⭐", show_alert=True)
-            show_main_menu(call.message.chat.id, call.message.message_id, is_new=False)
-        else:
-            bot.answer_callback_query(call.id, f"❌ پۆینتێن تە تێرانەکن! (پێدڤی ب 1200 پۆینتانییە، پۆینتێن تە: {current_points})", show_alert=True)
-            show_main_menu(call.message.chat.id, call.message.message_id, is_new=False)
-        return
-
-    elif call.data == "vip":
-        is_vip = vip_users.get(user_id, False)
-        if not is_vip:
-            bot.answer_callback_query(call.id, "❌ تو ئەندامێ VIP نینی! تکایە سەرەتا بەشێ کڕینا VIP هەڵبژێرە.", show_alert=True)
-            return
-
-        text = "⭐ **بەشێ vip**\nفەرموو بەشەک هەڵبژێرە:"
-        markup = InlineKeyboardMarkup()
-        markup.add(InlineKeyboardButton("✈️ تەلەگرام (VIP)", callback_data="vip_telegram"))
-        markup.add(InlineKeyboardButton("🎵 تیکتۆک (VIP)", callback_data="vip_tiktok"))
-        markup.add(InlineKeyboardButton("📸 ئینستاگرام (VIP)", callback_data="vip_instagram"))
-        markup.add(InlineKeyboardButton("🔙 ڤەگەر", callback_data="back_home"))
-        try:
-            bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup, parse_mode="Markdown")
-        except:
-            pass
-
-    elif call.data == "vip_telegram":
-        text = "✈️ **تەلەگرام - VIP**\nخزمەتگوزاریەکێ هەڵبژێرە:"
-        markup = InlineKeyboardMarkup()
-        markup.add(InlineKeyboardButton("❤️ دلک / دەنگ (1 = 40 پۆینت)", callback_data="vip_tg_vote"))
-        markup.add(InlineKeyboardButton("👥 مێمبەر 60 رۆژ زەمان (1 = 80 پۆینت)", callback_data="vip_tg_member"))
-        markup.add(InlineKeyboardButton("🔙 ڤەگەر", callback_data="vip"))
-        try:
-            bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup, parse_mode="Markdown")
-        except:
-            pass
-
-    elif call.data in ["vip_tg_vote", "vip_tg_member"]:
-        names = {
-            "vip_tg_vote": "دەنگ / دلک (تەلەگرام VIP)",
-            "vip_tg_member": "مێمبەر 60 رۆژ زەمان (تەلەگرام VIP)"
+<!DOCTYPE html>
+<html lang="ku" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TikFans & TeleFans</title>
+    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;500;700;900&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-body: #130720;
+            --card-bg: #210d36;
+            --text-main: #ffffff;
+            --text-sub: #d8b4e2;
+            --primary: #b5179e;
+            --primary-grad: linear-gradient(135deg, #7209b7 0%, #f72585 100%);
+            --accent: #f72585;
+            --border-color: #3d165f;
+            --badge-bg: #2c0b47;
+            --badge-border: #7209b7;
+            --badge-text: #ffb703;
+            --nav-bg: rgba(33, 13, 54, 0.98);
+            --nav-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
+            --nav-active-glow: 0 4px 18px rgba(247, 37, 133, 0.6);
         }
-        s_name = names.get(call.data)
-        user_states[user_id] = "WAITING_VIP_TG_QUANTITY"
-        user_temp_data[user_id] = {'service_key': call.data, 'service_name': s_name}
-        bot.answer_callback_query(call.id)
-        bot.send_message(call.message.chat.id, f"🔢 چەند تەدڤێن بۆ ({s_name})؟ ژمارەیەکێ دگەل ok بنڤیسە:")
 
-    elif call.data == "vip_tiktok":
-        text = "🎵 **تیکتۆک - VIP**\nخزمەتگوزاریەکێ هەڵبژێرە:"
-        markup = InlineKeyboardMarkup()
-        markup.add(InlineKeyboardButton("💾 Saved (100 = 300 پۆینت)", callback_data="vip_tt_saved"))
-        markup.add(InlineKeyboardButton("❤️ Like Live (100 = 300 پۆینت)", callback_data="vip_tt_like_live"))
-        markup.add(InlineKeyboardButton("↗️ Share (100 = 300 پۆینت)", callback_data="vip_tt_share"))
-        markup.add(InlineKeyboardButton("🔙 ڤەگەر", callback_data="vip"))
-        try:
-            bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup, parse_mode="Markdown")
-        except:
-            pass
-
-    elif call.data in ["vip_tt_saved", "vip_tt_like_live", "vip_tt_share"]:
-        names = {
-            "vip_tt_saved": "Saved (تیکتۆک VIP)",
-            "vip_tt_like_live": "Like Live (تیکتۆک VIP)",
-            "vip_tt_share": "Share (تیکتۆک VIP)"
+        body.theme-black-gold {
+            --bg-body: #070707;
+            --card-bg: #141414;
+            --text-main: #f5d77f;
+            --text-sub: #a39882;
+            --primary: #d4af37;
+            --primary-grad: linear-gradient(135deg, #d4af37 0%, #996515 100%);
+            --accent: #ffd700;
+            --border-color: #2b2416;
+            --badge-bg: #1a1710;
+            --badge-border: #d4af37;
+            --badge-text: #ffd700;
+            --nav-bg: rgba(20, 20, 20, 0.98);
+            --nav-shadow: 0 10px 30px rgba(212, 175, 55, 0.15);
+            --nav-active-glow: 0 4px 18px rgba(212, 175, 55, 0.5);
         }
-        s_name = names.get(call.data)
-        user_states[user_id] = "WAITING_VIP_TT_QUANTITY"
-        user_temp_data[user_id] = {'service_key': call.data, 'service_name': s_name}
-        bot.answer_callback_query(call.id)
-        bot.send_message(call.message.chat.id, f"🔢 چەند تە دڤێن؟ (100-100) بنڤیسە (بۆ نموونە 100):")
 
-    elif call.data == "vip_instagram":
-        text = "📸 **ئینستاگرام - VIP**\nفەرموو خزمەتگوزارییا خۆ هەڵبژێرە:"
-        markup = InlineKeyboardMarkup()
-        markup.add(InlineKeyboardButton("👁 بینەرێن ستوری (100 = 300 پۆینت)", callback_data="vip_ig_story_views"))
-        markup.add(InlineKeyboardButton("❤️ لایکێن رێلز (100 = 300 پۆینت)", callback_data="vip_ig_reel_likes"))
-        markup.add(InlineKeyboardButton("👁 بینەرێن رێلز (500 = 300 پۆینت)", callback_data="vip_ig_reel_views"))
-        markup.add(InlineKeyboardButton("🚀 اکسپلور (100 = 100 پۆینت)", callback_data="vip_ig_explore"))
-        markup.add(InlineKeyboardButton("🔙 ڤەگەر", callback_data="vip"))
-        try:
-            bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup, parse_mode="Markdown")
-        except:
-            pass
-
-    elif call.data in ["vip_ig_story_views", "vip_ig_reel_likes", "vip_ig_reel_views", "vip_ig_explore"]:
-        names = {
-            "vip_ig_story_views": "بینەرێن ستوری (ئینستاگرام VIP)",
-            "vip_ig_reel_likes": "لایکێن رێلز (ئینستاگرام VIP)",
-            "vip_ig_reel_views": "بینەرێن رێلز (ئینستاگرام VIP)",
-            "vip_ig_explore": "اکسپلور (ئینستاگرام VIP)"
+        body.theme-white-pink {
+            --bg-body: #fff5f8;
+            --card-bg: #ffffff;
+            --text-main: #2d3142;
+            --text-sub: #8d99ae;
+            --primary: #ff4d8d;
+            --primary-grad: linear-gradient(135deg, #ff758c 0%, #ff4d8d 100%);
+            --accent: #ff0055;
+            --border-color: #ffd6e0;
+            --badge-bg: #fff0f5;
+            --badge-border: #ffccd5;
+            --badge-text: #ff0055;
+            --nav-bg: rgba(255, 255, 255, 0.98);
+            --nav-shadow: 0 10px 30px rgba(255, 77, 141, 0.18);
+            --nav-active-glow: 0 4px 16px rgba(255, 77, 141, 0.5);
         }
-        s_name = names.get(call.data)
-        user_states[user_id] = "WAITING_VIP_IG_QUANTITY"
-        user_temp_data[user_id] = {'service_key': call.data, 'service_name': s_name}
-        bot.answer_callback_query(call.id)
-        bot.send_message(call.message.chat.id, f"🔢 چەند تەدڤێن بۆ ({s_name})؟ ژمارەیەکێ دگەل ok بنڤیسە:")
 
-    elif call.data == "collect_points_menu":
-        text = (
-            "🧠🫂 **بەشێ کۆمکرنا پۆینتان**\n\n"
-            "فەرموو ڕێگایەکێ هەڵبژێرە بۆ زێدەکرنا پۆینتێن خۆ:"
-        )
-        markup = InlineKeyboardMarkup()
-        markup.add(InlineKeyboardButton("🎁 دیاریا ڕۆژانە (+10 پۆینت)", callback_data="daily_bonus"))
-        markup.add(InlineKeyboardButton("🎟 بکارئینانا کۆدێ دیاری", callback_data="code"))
-        markup.add(InlineKeyboardButton("🔙 ڤەگەر", callback_data="back_home"))
-        try:
-            bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup, parse_mode="Markdown")
-        except:
-            pass
-
-    elif call.data == "account_info":
-        points = user_points.get(user_id, 0)
-        is_vip = vip_users.get(user_id, False)
-        vip_status = "VIP ⭐" if is_vip else "FREE 👤"
-        gifts_claimed = total_gifts_claimed.get(user_id, 0)
-        bonus_earned = bonus_points_earned.get(user_id, 0)
-        requests_count = total_requests.get(user_id, 0)
-        sent_points = sent_points_count.get(user_id, 0)
-
-        text = (
-            f"💾 **زانیاری دەربارەی ئەکاونت:**\n\n"
-            f"• [❇️] پۆینتت : `{points}`\n"
-            f"• [👤] you VIP - FREE؟ : `{vip_status}`\n\n"
-            f"• [🎁] ژمارەی ئەو دیارییانەی وەرتگرتوە : `{gifts_claimed}`\n"
-            f"• [❇️] ژمارەی ئەو پۆینتانەی لە دیاری ڕۆژانە وەرتگرتوە : `{bonus_earned}`\n"
-            f"• [📮] ژمارەی داواکارییەکانت لە بۆت : `{requests_count}`\n"
-            f"• [♻️] ژمارەی ئەو کەسانەی کە پۆینتت بۆی ناردوە : `{sent_points}`\n"
-        )
-
-        markup = InlineKeyboardMarkup()
-        markup.add(InlineKeyboardButton("🔙 ڤەگەر", callback_data="back_home"))
-
-        try:
-            bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup, parse_mode="Markdown")
-        except:
-            pass
-
-    elif call.data == "buy_points":
-        text = (
-            "🛒 **بەشێ کڕینا پۆینتان**\n\n"
-            "💵 نرخ: **2000 پۆینت = 1000 دینار**\n\n"
-            "💳 رێگایێن پارەدانا بەردەست:\n"
-            "• **FIB**\n"
-            "• **FastPay**\n"
-            "• **کۆڕەک (Korek)**\n\n"
-            "👇 بۆ کڕینا پۆینتان، دوگمەیا خوارێ کلیک بکە:"
-        )
-        markup = InlineKeyboardMarkup()
-        markup.add(InlineKeyboardButton("📩 داخوازی کڕینێ (رەوانەکرنا وەسڵ/ژمارە)", callback_data="request_buy_points"))
-        markup.add(InlineKeyboardButton("🔙 ڤەگەر", callback_data="back_home"))
-        try:
-            bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup, parse_mode="Markdown")
-        except:
-            pass
-
-    elif call.data == "request_buy_points":
-        user_states[user_id] = "WAITING_BUY_RECEIPT"
-        bot.answer_callback_query(call.id)
-        try:
-            bot.send_message(
-                call.message.chat.id, 
-                f"📥 وێنەیێ وەسڵێ خۆ یان ژمارە و ناوەندا پارەدانێ (FIB, FastPay, Korek) بۆ مە بنێرە:\n\n"
-                f"⚠️ **تێبینی:** پشتی هناردنێ، لای خۆ ڤە نامەیەکێ بڕێڤەبەری ژی ڕوانە بکە: {ADMIN_USERNAME}"
-            )
-        except:
-            pass
-
-    elif call.data == "menu_fake":
-        text = "🎁 **بەشێ فەیک**\nفەرموو بەشەک هەڵبژێرە:"
-        markup = InlineKeyboardMarkup()
-        row1 = [
-            InlineKeyboardButton("TELEGRAM", callback_data="fake_telegram"),
-            InlineKeyboardButton("TIKTOK", callback_data="fake_tiktok")
-        ]
-        row2 = [
-            InlineKeyboardButton("INSTGRAM", callback_data="fake_instagram"),
-            InlineKeyboardButton("چاڤەرێبن", callback_data="fake_wait")
-        ]
-        row3 = [
-            InlineKeyboardButton("🔙 ڤەگەر", callback_data="back_home")
-        ]
-        markup.add(*row1)
-        markup.add(*row2)
-        markup.add(*row3)
-        try:
-            bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup, parse_mode="Markdown")
-        except:
-            pass
-
-    elif call.data == "fake_telegram":
-        text = "✈️ **بەشێ تەلەگرام (TELEGRAM)**\nخزمەتگوزاریەکێ هەڵبژێرە:"
-        markup = InlineKeyboardMarkup()
-        markup.add(InlineKeyboardButton("👥 مێمبەر (1 = 20 پۆینت)", callback_data="tg_member"))
-        markup.add(InlineKeyboardButton("❤️ ڕێەکشن (1 = 10 پۆینت)", callback_data="tg_reaction"))
-        markup.add(InlineKeyboardButton("👁 ڤیو (100 = 50 پۆینت)", callback_data="tg_view"))
-        markup.add(InlineKeyboardButton("🔙 ڤەگەر", callback_data="menu_fake"))
-        try:
-            bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup, parse_mode="Markdown")
-        except:
-            pass
-
-    elif call.data == "fake_tiktok":
-        bot.answer_callback_query(call.id, "⏳ بەشێ TIKTOK هێشتا ئامەدە نەبویە!", show_alert=True)
-
-    elif call.data == "fake_instagram":
-        text = "📸 **بەشێ ئینستاگرام (INSTGRAM)**\nخزمەتگوزاریەکێ هەڵبژێرە:"
-        markup = InlineKeyboardMarkup()
-        markup.add(InlineKeyboardButton("❤️ لایک (100 لایک = 200 پۆینت)", callback_data="ig_like"))
-        markup.add(InlineKeyboardButton("👁 ڤیو (100 ڤیو = 100 پۆینت)", callback_data="ig_view"))
-        markup.add(InlineKeyboardButton("🔙 ڤەگەر", callback_data="menu_fake"))
-        try:
-            bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup, parse_mode="Markdown")
-        except:
-            pass
-
-    elif call.data in ["tg_member", "tg_reaction", "tg_view"]:
-        names = {
-            "tg_member": "مێمبەر (تەلەگرام)",
-            "tg_reaction": "رێەکشن (تەلەگرام)",
-            "tg_view": "ڤیو (تەلەگرام)"
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Vazirmatn', sans-serif;
+            -webkit-tap-highlight-color: transparent;
         }
-        s_name = names.get(call.data)
-        user_states[user_id] = "WAITING_TG_QUANTITY"
-        user_temp_data[user_id] = {'service_key': call.data, 'service_name': s_name}
-        bot.answer_callback_query(call.id)
-        try:
-            bot.send_message(call.message.chat.id, f"🔢 چەند دانە تە دڤێن بۆ ({s_name})؟ ژمارەیەکێ دگەل ok بنڤیسە:")
-        except:
-            pass
 
-    elif call.data in ["ig_like", "ig_view"]:
-        names = {
-            "ig_like": "لایک (ئینستاگرام)",
-            "ig_view": "ڤیو (ئینستاگرام)"
+        body {
+            background-color: var(--bg-body);
+            color: var(--text-main);
+            display: flex;
+            justify-content: center;
+            min-height: 100vh;
+            transition: 0.3s ease;
         }
-        s_name = names.get(call.data)
-        user_states[user_id] = "WAITING_IG_QUANTITY"
-        user_temp_data[user_id] = {'service_key': call.data, 'service_name': s_name}
-        bot.answer_callback_query(call.id)
-        try:
-            bot.send_message(call.message.chat.id, f"🔢 چەند تە دڤێن بۆ ({s_name})؟ ژمارەیەکێ دگەل ok بنڤیسە:")
-        except:
-            pass
 
-    elif call.data == "fake_wait":
-        bot.answer_callback_query(call.id, "⏳ ئەڤ بەشە ل داهاتوویێ دێ هێتە زێدەکرن، چاڤەرێ بن!", show_alert=True)
+        .t-coin {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 20px;
+            height: 20px;
+            background: radial-gradient(circle at 35% 35%, #fff176, #fbc02d 45%, #f57f17 90%);
+            color: #4e342e;
+            border-radius: 50%;
+            font-weight: 900;
+            font-size: 11px;
+            border: 1px solid #fff9c4;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+            line-height: 1;
+            flex-shrink: 0;
+        }
 
-    elif call.data == "code":
-        user_states[user_id] = "WAITING_GIFT_CODE"
-        bot.answer_callback_query(call.id)
-        try:
-            bot.send_message(call.message.chat.id, "🎟 تکایە کۆدێ دیاریێ بنڤیسە:")
-        except:
-            pass
+        #rulesScreen {
+            width: 100%;
+            max-width: 440px;
+            padding: 24px 16px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
 
-    elif call.data == "back_home":
-        user_states[user_id] = None
-        show_main_menu(call.message.chat.id, call.message.message_id)
+        .rules-card {
+            background: var(--card-bg);
+            border: 1.5px solid var(--border-color);
+            border-radius: 24px;
+            padding: 22px 18px;
+            width: 100%;
+            box-shadow: 0 15px 35px rgba(0,0,0,0.4);
+            text-align: right;
+        }
 
-    elif call.data == "daily_bonus":
-        current_date = datetime.now(iraq_tz).strftime('%Y-%m-%d')
-        if last_bonus_date.get(user_id) == current_date:
-            bot.answer_callback_query(call.id, "⚠️ تە دیاریا ئەڤرۆ وەرگرتییە!", show_alert=True)
-        else:
-            last_bonus_date[user_id] = current_date
-            user_points[user_id] = user_points.get(user_id, 0) + 10
-            
-            bonus_points_earned[user_id] = bonus_points_earned.get(user_id, 0) + 10
-            total_gifts_claimed[user_id] = total_gifts_claimed.get(user_id, 0) + 1
-            save_data_to_file()
-            
-            bot.answer_callback_query(call.id, f"🎉 پیرۆزە! 10 پۆینت زێدەبوون. کۆما پۆینتا: {user_points[user_id]}", show_alert=True)
-        
-        text = (
-            "🧠🫂 **بەشێ کۆمکرنا پۆینتان**\n\n"
-            "فەرموو ڕێگایەکێ هەڵبژێرە بۆ زێدەکرنا پۆینتێن خۆ:"
-        )
-        markup = InlineKeyboardMarkup()
-        markup.add(InlineKeyboardButton("🎁 دیاریا ڕۆژانە (+10 پۆینت)", callback_data="daily_bonus"))
-        markup.add(InlineKeyboardButton("🎟 بکارئینانا کۆدێ دیاری", callback_data="code"))
-        markup.add(InlineKeyboardButton("🔙 ڤەگەر", callback_data="back_home"))
-        try:
-            bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup, parse_mode="Markdown")
-        except:
-            pass
+        .rules-title {
+            text-align: center;
+            font-size: 22px;
+            font-weight: 900;
+            color: var(--badge-text);
+            margin-bottom: 12px;
+        }
 
-@bot.message_handler(content_types=['text', 'photo', 'document'], func=lambda message: True)
-def handle_text(message):
-    user_id = message.from_user.id
-    if not check_user_membership(user_id):
-        show_force_sub_message(message.chat.id)
-        return
+        .rules-welcome {
+            font-size: 14px;
+            line-height: 1.7;
+            color: var(--text-main);
+            margin-bottom: 14px;
+            font-weight: 700;
+        }
 
-    state = user_states.get(user_id)
-    text_input = message.text.strip() if message.text else ""
+        .rules-warning-title {
+            color: var(--accent);
+            font-size: 14px;
+            font-weight: 900;
+            margin-bottom: 6px;
+        }
 
-    if state == "WAITING_BUY_RECEIPT":
-        user_states[user_id] = None
-        total_requests[user_id] = total_requests.get(user_id, 0) + 1
-        save_data_to_file()
-        
-        try:
-            bot.send_message(
-                message.chat.id, 
-                f"✅ وەسڵ / داخوازییا تە گەهشتە رێڤەبەری.\n"
-                f"👇 تکایە نامەیەکێ بڕێڤەبەری ژی بکە و ئاگادار بکە: {ADMIN_USERNAME}"
-            )
-        except:
-            pass
-        
-        now_iraq = datetime.now(iraq_tz)
-        time_str = now_iraq.strftime('%H:%M:%S')
-        date_str = now_iraq.strftime('%Y-%m-%d')
-        
-        admin_msg = (
-            f"🛒 **[داخوازەکا نووی بۆ کڕینا پۆینتان]**\n\n"
-            f"👤 ئایدی: `{user_id}`\n"
-            f"👤 ناڤ: {message.from_user.first_name}\n"
-            f"🔗 یوزرنەیم: @{message.from_user.username if message.from_user.username else 'نەدیار'}\n"
-            f"📅 رۆژ: {date_str} | ⏰ دەم: {time_str}"
-        )
-        try:
-            bot.send_message(8832347891, admin_msg, parse_mode="Markdown")
-            if message.photo:
-                bot.send_photo(8832347891, message.photo[-1].file_id, caption=f"وەسڵێ ئایدی: {user_id}")
-            elif message.document:
-                bot.send_document(8832347891, message.document.file_id, caption=f"وەسڵێ ئایدی: {user_id}")
-            elif message.text:
-                bot.send_message(8832347891, f"دەقێ وەسڵێ/ژمارەیێ: {message.text}")
-        except:
-            pass
-        return
+        .rules-list {
+            list-style: none;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-bottom: 18px;
+        }
 
-    if not message.text:
-        return
+        .rules-list li {
+            background: rgba(255, 255, 255, 0.04);
+            border-right: 3px solid var(--accent);
+            padding: 8px 10px;
+            border-radius: 8px;
+            font-size: 13px;
+            line-height: 1.6;
+            color: var(--text-sub);
+        }
 
-    if state == "WAITING_VIP_TG_QUANTITY":
-        clean_text = text_input.lower().replace("ok", "").strip()
-        if not clean_text.isdigit() or int(clean_text) <= 0:
-            try:
-                bot.send_message(message.chat.id, "❌ تکایە ژمارەیەکا دروست دگەل ok بنڤیسە:")
-            except:
-                pass
-            return
+        .checkbox-container {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            cursor: pointer;
+            padding: 10px;
+            background: rgba(255,255,255,0.03);
+            border-radius: 12px;
+            margin-bottom: 16px;
+        }
 
-        quantity = int(clean_text)
-        temp = user_temp_data.get(user_id, {})
-        s_key = temp.get('service_key')
+        .checkbox-container input {
+            width: 18px;
+            height: 18px;
+            cursor: pointer;
+            accent-color: var(--primary);
+        }
 
-        cost = 0
-        if s_key == "vip_tg_vote":
-            cost = quantity * 40
-        elif s_key == "vip_tg_member":
-            cost = quantity * 80
+        .checkbox-container span {
+            font-size: 14px;
+            font-weight: 800;
+            color: var(--badge-text);
+        }
 
-        temp['quantity'] = quantity
-        temp['cost'] = cost
-        user_temp_data[user_id] = temp
-        user_states[user_id] = "WAITING_VIP_TG_LINK"
-        try:
-            bot.send_message(message.chat.id, "🔗 لینکێ خۆ فرێکە:")
-        except:
-            pass
+        .btn-continue {
+            width: 100%;
+            padding: 13px;
+            border-radius: 14px;
+            border: none;
+            font-size: 15px;
+            font-weight: 900;
+            cursor: not-allowed;
+            background: #475569;
+            color: #94a3b8;
+            transition: all 0.3s;
+        }
 
-    elif state == "WAITING_VIP_TG_LINK":
-        link = message.text
-        temp = user_temp_data.get(user_id, {})
-        s_name = temp.get('service_name', 'VIP')
-        quantity = temp.get('quantity', 0)
-        cost = temp.get('cost', 0)
+        .btn-continue.active {
+            background: var(--primary-grad);
+            color: #ffffff;
+            cursor: pointer;
+            box-shadow: var(--nav-active-glow);
+        }
 
-        current_points = user_points.get(user_id, 0)
-        if current_points < cost:
-            try:
-                bot.send_message(message.chat.id, f"❌ پۆینتێن تە تێرانەکن!\n💰 پۆینتێن تە: {current_points}\n🏷 پێدڤی ب: {cost} پۆینتانە.")
-            except:
-                pass
-            user_states[user_id] = None
-            return
+        #authScreen {
+            display: none;
+            width: 100%;
+            max-width: 440px;
+            padding: 30px 16px;
+            text-align: center;
+            flex-direction: column;
+            justify-content: center;
+        }
 
-        user_points[user_id] = current_points - cost
-        total_requests[user_id] = total_requests.get(user_id, 0) + 1
-        save_data_to_file()
-        user_states[user_id] = None
+        .logo {
+            display: flex;
+            justify-content: center;
+            gap: 14px;
+            margin-bottom: 16px;
+        }
 
-        final_bal = user_points[user_id]
-        success_msg = (
-            f"سوپاس بۆ داواکارییەکەت! داواکارییەکەت بۆ زیادکردنی ئەندام ({s_name}) سەرکەوتوو بوو و جێبەجێ دەکرێت.\n\n"
-            f"خزمەتگوزاری: {s_name}\n\n"
-            f"بڕی خەرجکراو: {cost} خاڵ\n\n"
-            f"ژمارە: {quantity}\n\n"
-            f"رصیدی ماوە: {final_bal} خاڵ\n\n"
-            f"🔗 الرابط:\n"
-            f"{link}"
-        )
-        try:
-            bot.send_message(message.chat.id, success_msg)
-        except:
-            pass
+        .logo img {
+            width: 55px;
+            height: 55px;
+            border-radius: 14px;
+            object-fit: cover;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            border: 2px solid var(--border-color);
+        }
 
-        now_iraq = datetime.now(iraq_tz)
-        time_str = now_iraq.strftime('%H:%M:%S')
-        date_str = now_iraq.strftime('%Y-%m-%d')
+        .auth-card {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 20px;
+            padding: 20px 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
 
-        admin_msg = (
-            f"🔔 **[کڕینەکا نووی - VIP تەلەگرام]**\n\n"
-            f"👤 ئایدی: `{user_id}`\n"
-            f"📌 خزمەتگوزاری: {s_name}\n"
-            f"🔢 بڕ: {quantity}\n"
-            f"💰 پۆینت: {cost}\n"
-            f"🔗 لینک: {link}\n"
-            f"📅 رۆژ: {date_str}\n"
-            f"⏰ دەم: {time_str}"
-        )
-        try:
-            bot.send_message(8832347891, admin_msg, parse_mode="Markdown")
-        except:
-            pass
+        .auth-card input {
+            background: var(--bg-body);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 12px;
+            color: var(--text-main);
+            font-size: 15px;
+            width: 100%;
+            outline: none;
+            direction: ltr;
+            text-align: center;
+            font-weight: 700;
+        }
 
-    elif state == "WAITING_VIP_TT_QUANTITY":
-        clean_text = text_input.replace("-100", "").replace("100-", "").strip()
-        if not clean_text.isdigit() or int(clean_text) <= 0:
-            try:
-                bot.send_message(message.chat.id, "❌ تکایە ژمارەیەکێ دروست بنڤیسە (بۆ نموونە 100):")
-            except:
-                pass
-            return
+        .btn-action-auth {
+            background: var(--primary-grad);
+            color: white;
+            border: none;
+            padding: 12px;
+            border-radius: 12px;
+            font-size: 15px;
+            font-weight: 900;
+            cursor: pointer;
+        }
 
-        quantity = int(clean_text)
-        temp = user_temp_data.get(user_id, {})
-        cost = int((quantity / 100) * 300)
+        #appScreen {
+            display: none;
+            width: 100%;
+            max-width: 420px;
+            background: var(--bg-body);
+            color: var(--text-main);
+            min-height: 100vh;
+            flex-direction: column;
+            position: relative;
+        }
 
-        temp['quantity'] = quantity
-        temp['cost'] = cost
-        user_temp_data[user_id] = temp
-        user_states[user_id] = "WAITING_VIP_TT_LINK"
-        try:
-            bot.send_message(message.chat.id, "🔗 لینکێ پوستێ خو فرێکە:")
-        except:
-            pass
+        .top-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 14px 18px;
+            background: var(--card-bg);
+            position: sticky;
+            top: 0;
+            z-index: 10;
+            border-bottom: 1px solid var(--border-color);
+        }
 
-    elif state == "WAITING_VIP_TT_LINK":
-        link = message.text
-        temp = user_temp_data.get(user_id, {})
-        s_name = temp.get('service_name', 'تیکتۆک VIP')
-        quantity = temp.get('quantity', 0)
-        cost = temp.get('cost', 0)
+        .header-title { font-weight: 900; font-size: 15px; }
 
-        current_points = user_points.get(user_id, 0)
-        if current_points < cost:
-            try:
-                bot.send_message(message.chat.id, f"❌ پۆینتێن تە تێرانەکن!\n💰 پۆینتێن تە: {current_points}\n🏷 پێدڤی ب: {cost} پۆینتانە.")
-            except:
-                pass
-            user_states[user_id] = None
-            return
+        .star-badge {
+            background: var(--badge-bg);
+            padding: 4px 10px;
+            border-radius: 18px;
+            color: var(--badge-text);
+            font-weight: 900;
+            font-size: 15px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            border: 1px solid var(--badge-border);
+        }
 
-        user_points[user_id] = current_points - cost
-        total_requests[user_id] = total_requests.get(user_id, 0) + 1
-        save_data_to_file()
-        user_states[user_id] = None
+        .tab-content { display: none; padding-bottom: 110px; flex: 1; }
+        .tab-content.active { display: block; }
 
-        final_bal = user_points[user_id]
-        success_msg = (
-            f"سوپاس بۆ داواکارییەکەت! داواکارییەکەت بۆ ({s_name}) سەرکەوتوو بوو و جێبەجێ دەکرێت.\n\n"
-            f"خزمەتگوزاری: {s_name}\n\n"
-            f"بڕی خەرجکراو: {cost} خاڵ\n\n"
-            f"ژمارە: {quantity}\n\n"
-            f"رصیدی ماوە: {final_bal} خاڵ\n\n"
-            f"🔗 الرابط:\n"
-            f"{link}"
-        )
-        try:
-            bot.send_message(message.chat.id, success_msg)
-        except:
-            pass
+        .profile-banner {
+            background: var(--primary-grad);
+            padding: 22px 16px 18px;
+            text-align: center;
+            color: white;
+            border-bottom-left-radius: 24px;
+            border-bottom-right-radius: 24px;
+        }
 
-        now_iraq = datetime.now(iraq_tz)
-        time_str = now_iraq.strftime('%H:%M:%S')
-        date_str = now_iraq.strftime('%Y-%m-%d')
+        .avatar {
+            width: 75px;
+            height: 75px;
+            border-radius: 50%;
+            border: 3px solid #fbc02d;
+            margin: 0 auto 8px;
+            object-fit: cover;
+            background: #e2e8f0;
+            display: block;
+        }
 
-        admin_msg = (
-            f"🔔 **[کڕینەکا نووی - VIP تیکتۆک]**\n\n"
-            f"👤 ئایدی: `{user_id}`\n"
-            f"📌 خزمەتگوزاری: {s_name}\n"
-            f"🔢 بڕ: {quantity}\n"
-            f"💰 پۆینت: {cost}\n"
-            f"🔗 لینک: {link}\n"
-            f"📅 رۆژ: {date_str}\n"
-            f"⏰ دەم: {time_str}"
-        )
-        try:
-            bot.send_message(8832347891, admin_msg, parse_mode="Markdown")
-        except:
-            pass
+        .display-username {
+            direction: ltr;
+            font-weight: 900;
+            font-size: 16px;
+            margin-bottom: 4px;
+        }
 
-    elif state == "WAITING_VIP_IG_QUANTITY":
-        clean_text = text_input.lower().replace("ok", "").strip()
-        if not clean_text.isdigit() or int(clean_text) <= 0:
-            try:
-                bot.send_message(message.chat.id, "❌ تکایە ژمارەیەکا دروست دگەل ok بنڤیسە:")
-            except:
-                pass
-            return
+        .card-home {
+            background: var(--card-bg);
+            margin: 16px;
+            border-radius: 22px;
+            padding: 20px 16px;
+            text-align: center;
+            border: 1px solid var(--border-color);
+            min-height: 260px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
 
-        quantity = int(clean_text)
-        temp = user_temp_data.get(user_id, {})
-        s_key = temp.get('service_key')
+        .target-img {
+            width: 180px;
+            height: 180px;
+            border-radius: 18px;
+            object-fit: cover;
+            margin: 8px auto 12px;
+            display: block;
+        }
 
-        cost = 0
-        if s_key == "vip_ig_story_views":
-            cost = int((quantity / 100) * 300)
-        elif s_key == "vip_ig_reel_likes":
-            cost = int((quantity / 100) * 300)
-        elif s_key == "vip_ig_reel_views":
-            cost = int((quantity / 500) * 300)
-        elif s_key == "vip_ig_explore":
-            cost = int((quantity / 100) * 100)
+        .target-username {
+            direction: ltr;
+            font-size: 17px;
+            font-weight: 900;
+            margin-bottom: 14px;
+        }
 
-        temp['quantity'] = quantity
-        temp['cost'] = cost
-        user_temp_data[user_id] = temp
-        user_states[user_id] = "WAITING_VIP_IG_LINK"
-        try:
-            bot.send_message(message.chat.id, "🔗 لینکێ خۆ فرێکە:")
-        except:
-            pass
+        .action-btns { display: flex; gap: 10px; justify-content: center; width: 100%; }
 
-    elif state == "WAITING_VIP_IG_LINK":
-        link = message.text
-        temp = user_temp_data.get(user_id, {})
-        s_name = temp.get('service_name', 'ئینستاگرام VIP')
-        quantity = temp.get('quantity', 0)
-        cost = temp.get('cost', 0)
+        .btn-skip {
+            flex: 1;
+            padding: 11px;
+            border-radius: 14px;
+            border: none;
+            background: #64748b;
+            color: white;
+            font-weight: 700;
+            cursor: pointer;
+        }
 
-        current_points = user_points.get(user_id, 0)
-        if current_points < cost:
-            try:
-                bot.send_message(message.chat.id, f"❌ پۆینتێن تە تێرانەکن!\n💰 پۆینتێن تە: {current_points}\n🏷 پێدڤی ب: {cost} پۆینتانە.")
-            except:
-                pass
-            user_states[user_id] = None
-            return
+        .btn-action {
+            flex: 1.5;
+            padding: 11px;
+            border-radius: 14px;
+            border: none;
+            background: var(--primary);
+            color: white;
+            font-weight: 900;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+        }
 
-        user_points[user_id] = current_points - cost
-        total_requests[user_id] = total_requests.get(user_id, 0) + 1
-        save_data_to_file()
-        user_states[user_id] = None
+        .list-group { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 
-        final_bal = user_points[user_id]
-        success_msg = (
-            f"سوپاس بۆ داواکارییەکەت! داواکارییەکەت بۆ ({s_name}) سەرکەوتوو بوو و جێبەجێ دەکرێت.\n\n"
-            f"خزمەتگوزاری: {s_name}\n\n"
-            f"بڕی خەرجکراو: {cost} خاڵ\n\n"
-            f"ژمارە: {quantity}\n\n"
-            f"رصیدی ماوە: {final_bal} خاڵ\n\n"
-            f"🔗 الرابط:\n"
-            f"{link}"
-        )
-        try:
-            bot.send_message(message.chat.id, success_msg)
-        except:
-            pass
+        .list-item {
+            background: var(--card-bg);
+            border-radius: 16px;
+            padding: 12px 16px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border: 1px solid var(--border-color);
+        }
 
-        now_iraq = datetime.now(iraq_tz)
-        time_str = now_iraq.strftime('%H:%M:%S')
-        date_str = now_iraq.strftime('%Y-%m-%d')
+        .item-info-pack {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
 
-        admin_msg = (
-            f"🔔 **[کڕینەکا نووی - VIP ئینستاگرام]**\n\n"
-            f"👤 ئایدی: `{user_id}`\n"
-            f"📌 خزمەتگوزاری: {s_name}\n"
-            f"🔢 بڕ: {quantity}\n"
-            f"💰 پۆینت: {cost}\n"
-            f"🔗 لینک: {link}\n"
-            f"📅 رۆژ: {date_str}\n"
-            f"⏰ دەم: {time_str}"
-        )
-        try:
-            bot.send_message(8832347891, admin_msg, parse_mode="Markdown")
-        except:
-            pass
+        .pack-icon {
+            width: 38px;
+            height: 38px;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 16px;
+            background: rgba(104, 125, 246, 0.1);
+            color: var(--primary);
+        }
 
-    elif state == "WAITING_TG_QUANTITY":
-        clean_text = text_input.lower().replace("ok", "").strip()
-        if not clean_text.isdigit() or int(clean_text) <= 0:
-            try:
-                bot.send_message(message.chat.id, "❌ تکایە ژمارەیەکا دروست دگەل ok بنڤیسە:")
-            except:
-                pass
-            return
+        .pack-title { font-size: 14px; font-weight: 800; }
+        .pack-desc { font-size: 11px; color: var(--text-sub); }
 
-        quantity = int(clean_text)
-        temp = user_temp_data.get(user_id, {})
-        s_key = temp.get('service_key')
+        .btn-price {
+            background: var(--primary);
+            color: white;
+            padding: 7px 14px;
+            border-radius: 10px;
+            border: none;
+            font-weight: 800;
+            font-size: 12.5px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
 
-        cost = 0
-        if s_key == "tg_member":
-            cost = quantity * 20
-        elif s_key == "tg_reaction":
-            cost = quantity * 10
-        elif s_key == "tg_view":
-            cost = int((quantity / 100) * 50)
+        .direct-link-card {
+            background: var(--card-bg);
+            border-radius: 18px;
+            margin: 14px 14px 0;
+            padding: 16px;
+            border: 1px solid var(--border-color);
+        }
 
-        user_points[user_id] = user_points.get(user_id, 0)
+        .direct-link-card input {
+            background: var(--bg-body);
+            border: 1.5px solid var(--border-color);
+            border-radius: 12px;
+            padding: 11px 12px;
+            width: 100%;
+            font-size: 13px;
+            color: var(--text-main);
+            outline: none;
+            direction: ltr;
+            margin-top: 6px;
+            font-weight: 600;
+        }
 
-        if user_points[user_id] < cost:
-            try:
-                bot.send_message(message.chat.id, f"❌ پۆینتێن تە تێرانەکن!\n💰 پۆینتێن تە: {user_points[user_id]}\n🏷 پێدڤی ب: {cost} پۆینتانە.")
-            except:
-                pass
-            user_states[user_id] = None
-            return
+        .shop-card {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 18px;
+            padding: 16px 18px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
 
-        temp['quantity'] = quantity
-        temp['cost'] = cost
-        user_temp_data[user_id] = temp
-        user_states[user_id] = "WAITING_TG_LINK"
-        try:
-            bot.send_message(message.chat.id, "🔗 لینکێ کەناڵ یان گروپێ خۆ بنێرە:")
-        except:
-            pass
+        .btn-buy-coin {
+            background: linear-gradient(135deg, #ffd700 0%, #f59e0b 100%);
+            color: #451a03;
+            font-weight: 900;
+            font-size: 13.5px;
+            padding: 9px 16px;
+            border-radius: 12px;
+            border: none;
+            cursor: pointer;
+        }
 
-    elif state == "WAITING_TG_LINK":
-        link = message.text
-        temp = user_temp_data.get(user_id, {})
-        s_name = temp.get('service_name', 'تەلەگرام')
-        quantity = temp.get('quantity', 0)
-        cost = temp.get('cost', 0)
+        .theme-select-box { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+        .theme-card { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-radius: 12px; cursor: pointer; font-weight: 700; font-size: 14px; }
+        .theme-1-preview { background: #210d36; color: #fff; border: 1px solid #3d165f; }
+        .theme-2-preview { background: #141414; color: #ffd700; border: 1px solid #d4af37; }
+        .theme-3-preview { background: #fff5f8; color: #ff0055; border: 1px solid #ffd6e0; }
 
-        user_points[user_id] = user_points.get(user_id, 0) - cost
-        total_requests[user_id] = total_requests.get(user_id, 0) + 1
-        save_data_to_file()
-        user_states[user_id] = None
+        .custom-popup-overlay {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0,0,0,0.7);
+            backdrop-filter: blur(6px);
+            z-index: 9999;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
 
-        final_bal = user_points[user_id]
-        success_msg = (
-            f"سوپاس بۆ داواکارییەکەت! داواکارییەکەت بۆ ({s_name}) سەرکەوتوو بوو و جێبەجێ دەکرێت.\n\n"
-            f"خزمەتگوزاری: {s_name}\n\n"
-            f"بڕی خەرجکراو: {cost} خاڵ\n\n"
-            f"ژمارە: {quantity}\n\n"
-            f"رصیدی ماوە: {final_bal} خاڵ\n\n"
-            f"🔗 الرابط:\n"
-            f"{link}"
-        )
-        try:
-            bot.send_message(message.chat.id, success_msg)
-        except:
-            pass
+        .custom-popup-box {
+            background: var(--card-bg);
+            border: 1.5px solid var(--border-color);
+            border-radius: 24px;
+            padding: 26px 20px;
+            max-width: 320px;
+            width: 100%;
+            text-align: center;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.4);
+        }
 
-        admin_msg = (
-            f"🔔 **[کڕینەکا نووی - تەلەگرام]**\n\n"
-            f"👤 ئایدی: `{user_id}`\n"
-            f"📌 خزمەتگوزاری: {s_name}\n"
-            f"🔢 بڕ: {quantity}\n"
-            f"💰 پۆینتێن هاتینە کێمکرن: {cost}\n"
-            f"🔗 لینک: {link}"
-        )
-        try:
-            bot.send_message(8832347891, admin_msg, parse_mode="Markdown")
-        except:
-            pass
+        .popup-t-coin {
+            width: 70px;
+            height: 70px;
+            background: radial-gradient(circle at 35% 35%, #fff59d, #fbc02d 40%, #e65100 95%);
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 36px;
+            font-weight: 900;
+            color: #3e2723;
+            margin: 0 auto 16px;
+            border: 3px solid #fffde7;
+            box-shadow: 0 8px 20px rgba(245, 127, 23, 0.4);
+        }
 
-    elif state == "WAITING_IG_QUANTITY":
-        clean_text = text_input.lower().replace("ok", "").strip()
-        if not clean_text.isdigit() or int(clean_text) <= 0:
-            try:
-                bot.send_message(message.chat.id, "❌ تکایە ژمارەیەکا دروست دگەل ok بنڤیسە:")
-            except:
-                pass
-            return
+        .popup-title { font-size: 18px; font-weight: 900; margin-bottom: 6px; }
+        .popup-message { font-size: 13px; color: var(--text-sub); line-height: 1.5; margin-bottom: 18px; }
 
-        quantity = int(clean_text)
-        temp = user_temp_data.get(user_id, {})
-        s_key = temp.get('service_key')
+        .popup-btn {
+            background: var(--primary);
+            color: white;
+            border: none;
+            padding: 11px;
+            border-radius: 14px;
+            font-size: 14px;
+            font-weight: 900;
+            cursor: pointer;
+            width: 100%;
+        }
 
-        cost = 0
-        if s_key == "ig_like":
-            cost = int((quantity / 100) * 200)
-        elif s_key == "ig_view":
-            cost = int((quantity / 100) * 100)
+        /* شریتی خوارەوە (Bottom Nav) یا پاقژ و جوان */
+        .bottom-nav-wrapper {
+            position: fixed;
+            bottom: 8px;
+            left: 0; right: 0;
+            margin: auto;
+            max-width: 415px;
+            width: 96%;
+            z-index: 999;
+        }
 
-        user_points[user_id] = user_points.get(user_id, 0)
+        .bottom-nav {
+            background: var(--nav-bg);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid var(--border-color);
+            box-shadow: var(--nav-shadow);
+            border-radius: 22px;
+            height: 60px;
+            display: flex;
+            justify-content: space-around;
+            align-items: center;
+            padding: 0 2px;
+        }
 
-        if user_points[user_id] < cost:
-            try:
-                bot.send_message(message.chat.id, f"❌ پۆینتێن تە تێرانەکن!\n💰 پۆینتێن تە: {user_points[user_id]}\n🏷 پێدڤی ب: {cost} پۆینتانە.")
-            except:
-                pass
-            user_states[user_id] = None
-            return
+        .nav-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: var(--text-sub);
+            font-size: 8.5px;
+            font-weight: 800;
+            background: transparent;
+            border: none;
+            cursor: pointer;
+            gap: 2px;
+            position: relative;
+            padding: 4px 0;
+            flex: 1;
+            border-radius: 12px;
+        }
 
-        temp['quantity'] = quantity
-        temp['cost'] = cost
-        user_temp_data[user_id] = temp
-        user_states[user_id] = "WAITING_IG_LINK"
-        try:
-            bot.send_message(message.chat.id, "🔗 لینک ڤیدیو فرێکە:")
-        except:
-            pass
-
-    elif state == "WAITING_IG_LINK":
-        link = message.text
-        temp = user_temp_data.get(user_id, {})
-        s_name = temp.get('service_name', 'ئینستاگرام')
-        quantity = temp.get('quantity', 0)
-        cost = temp.get('cost', 0)
-
-        user_points[user_id] = user_points.get(user_id, 0) - cost
-        total_requests[user_id] = total_requests.get(user_id, 0) + 1
-        save_data_to_file()
-        user_states[user_id] = None
-
-        final_bal = user_points[user_id]
-        success_msg = (
-            f"سوپاس بۆ داواکارییەکەت! داواکارییەکەت بۆ ({s_name}) سەرکەوتوو بوو و جێبەجێ دەکرێت.\n\n"
-            f"خزمەتگوزاری: {s_name}\n\n"
-            f"بڕی خەرجکراو: {cost} خاڵ\n\n"
-            f"ژمارە: {quantity}\n\n"
-            f"رصیدی ماوە: {final_bal} خاڵ\n\n"
-            f"🔗 الرابط:\n"
-            f"{link}"
-        )
-        try:
-            bot.send_message(message.chat.id, success_msg)
-        except:
-            pass
-
-        admin_msg = (
-            f"🔔 **[کڕینەکا نووی - ئینستاگرام]**\n\n"
-            f"👤 ئایدی: `{user_id}`\n"
-            f"📌 خزمەتگوزاری: {s_name}\n"
-            f"🔢 بڕ: {quantity}\n"
-            f"💰 پۆینتێن هاتینە کێمکرن: {cost}\n"
-            f"🔗 لینک: {link}"
-        )
-        try:
-            bot.send_message(8832347891, admin_msg, parse_mode="Markdown")
-        except:
-            pass
-
-    elif state == "WAITING_GIFT_CODE":
-        code = message.text.strip()
-        user_states[user_id] = None
-        
-        if user_id not in used_codes_data:
-            used_codes_data[user_id] = []
-            
-        gift_codes = {
-            "TURSEKIKAS0750": 10000000,
-            "turse2000member": 1000,
-            
-            # VIP-SECURE (2000 Points)
-            "VIP-SECURE-01": 2000, "VIP-SECURE-02": 2000, "VIP-SECURE-03": 2000, "VIP-SECURE-04": 2000, "VIP-SECURE-05": 2000,
-            "VIP-SECURE-06": 2000, "VIP-SECURE-07": 2000, "VIP-SECURE-08": 2000, "VIP-SECURE-09": 2000, "VIP-SECURE-10": 2000,
-            "VIP-SECURE-11": 2000, "VIP-SECURE-12": 2000, "VIP-SECURE-13": 2000, "VIP-SECURE-14": 2000, "VIP-SECURE-15": 2000,
-            "VIP-SECURE-16": 2000, "VIP-SECURE-17": 2000, "VIP-SECURE-18": 2000, "VIP-SECURE-19": 2000, "VIP-SECURE-20": 2000,
-            
-            # TURSE-SAFE (150 Points)
-            "TURSE-SAFE-71A": 150, "TURSE-SAFE-82B": 150, "TURSE-SAFE-93C": 150, "TURSE-SAFE-14D": 150, "TURSE-SAFE-25E": 150,
-            "TURSE-SAFE-36F": 150, "TURSE-SAFE-47G": 150, "TURSE-SAFE-58H": 150, "TURSE-SAFE-69I": 150, "TURSE-SAFE-70J": 150,
-            "TURSE-SAFE-81K": 150, "TURSE-SAFE-92L": 150, "TURSE-SAFE-13M": 150, "TURSE-SAFE-24N": 150, "TURSE-SAFE-35O": 150,
-            "TURSE-SAFE-46P": 150, "TURSE-SAFE-57Q": 150, "TURSE-SAFE-68R": 150, "TURSE-SAFE-79S": 150, "TURSE-SAFE-80T": 150,
-            "TURSE-SAFE-91U": 150, "TURSE-SAFE-02V": 150, "TURSE-SAFE-12W": 150, "TURSE-SAFE-23X": 150, "TURSE-SAFE-34Y": 150,
-            "TURSE-SAFE-45Z": 150, "TURSE-SAFE-56K": 150, "TURSE-SAFE-67Z": 150, "TURSE-SAFE-78M": 150, "TURSE-SAFE-89X": 150,
-            
-            # Other codes
-            "TURSE1KA4K0P": 2000, "TURSE8I8I01PP": 2000, "TURSE1Q332BV": 2000, "turse2027": 500,
-            "TURSE192DBDB": 2000, "TURSEBSB55AL": 2000, "TURSE109SD0B": 2000, "TURSE1SK66BB": 2000,
-            "TURSE10WJB2B": 2000, "TURSE10NDM03": 2000, "TURSEPSlaQQ8": 2000, "TURSE@@102jd": 2000,
-            "TURSE19Dlll000": 2000, "TURSE81DWEW": 2000
+        .nav-item span.icon { 
+            font-size: 15px; 
+            line-height: 1; 
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: 20px;
         }
         
-        if code in gift_codes:
-            if code in global_used_codes:
-                try:
-                    bot.send_message(message.chat.id, "❌ ئەڤ کۆدە بەری نوکە هاتییە بکارئینان و ب سەرکەفتن هاتە داخستن! تنێ ١ کەس ماف هەبوو بکاربینیت.")
-                except:
-                    pass
-            elif code in used_codes_data[user_id]:
-                try:
-                    bot.send_message(message.chat.id, "❌ تە بەری نۆکە ئەڤ کۆدە بکارئینایە!")
-                except:
-                    pass
-            else:
-                global_used_codes.append(code)
-                used_codes_data[user_id].append(code)
-                added_points = gift_codes[code]
-                user_points[user_id] = user_points.get(user_id, 0) + added_points
-                total_gifts_claimed[user_id] = total_gifts_claimed.get(user_id, 0) + 1
-                save_data_to_file()
-                try:
-                    bot.send_message(message.chat.id, f"🎉 پیرۆزە! {added_points} پۆینت بۆ کۆما پۆینتێن تە زێدەبوون.\n💰 کۆما نوو: {user_points[user_id]}")
-                except:
-                    pass
-        else:
-            try:
-                bot.send_message(message.chat.id, "❌ کۆدێ دیاریێ هەڵە یە!")
-            except:
-                pass
+        .nav-item span.icon img {
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            object-fit: cover;
+            border: 1px solid var(--border-color);
+        }
 
-bot.infinity_polling()
+        .nav-item.active { color: var(--primary); }
+        .nav-item.active::after {
+            content: '';
+            position: absolute;
+            bottom: 2px;
+            width: 10px;
+            height: 2.5px;
+            background: var(--primary);
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body class="theme-purple-red">
+
+    <!-- ١. شاشەیا یاسایان -->
+    <div id="rulesScreen">
+        <div class="rules-card">
+            <h2 class="rules-title">RULES</h2>
+            <p class="rules-welcome">ئــەڤ بــەرنــامــە هــاتــیە دروست کرن بۆ ئــەکــتیـڤ کرنا تــیک تــوک و تێلێگرامێ تە.</p>
+            <div class="rules-warning-title">⚠️ تـــێــبینی:</div>
+            <ul class="rules-list">
+                <li><b>1 -</b> تــو کەسەکێ فولو یان مێمبەر بکی پاشان T بوتە بهێن تو ئێک سەر لاببەی دێ هێە باند کرن.</li>
+                <li><b>2 -</b> تو کەسەکێ لایک بکەی T وەڕبگری پاشان لایکێ لا ببە دێ ئێک سەر هێە باند کرن.</li>
+            </ul>
+            <label class="checkbox-container">
+                <input type="checkbox" id="acceptRulesCheckbox" onchange="toggleContinueBtn()">
+                <span>رازیمە</span>
+            </label>
+            <button id="continueBtn" class="btn-continue" onclick="proceedToApp()" disabled>بــەڕدەوام</button>
+        </div>
+    </div>
+
+    <!-- ٢. پەڕەی لۆگین -->
+    <div id="authScreen">
+        <div class="logo">
+            <img src="46506ebf45d46c6f379f83eeb4293785.jpg" alt="TikTok">
+            <img src="0f3a350d2b06131126033e75d2e7d481.jpg" alt="Telegram">
+        </div>
+        <h2 style="font-size: 20px; margin-bottom: 4px; color:#fff;">تۆمارکرن و چوونەژوورێ</h2>
+        <p style="color: var(--text-sub); font-size: 12.5px; margin-bottom: 18px;">ناڤێ تیکتۆکا خۆ بنڤێسە بێی پاسۆرد</p>
+        <div class="auth-card">
+            <input type="text" id="authUsername" placeholder="@username">
+            <button class="btn-action-auth" onclick="handleLogin()">دەستپێبکە</button>
+        </div>
+    </div>
+
+    <!-- ٣. ئەپڵیکەیشن -->
+    <div id="appScreen">
+        <div class="top-bar">
+            <div onclick="logout()" style="font-weight: 700; color: #fe2c55; cursor: pointer; font-size: 13.5px;">دەرکەفتن</div>
+            <div id="headerTitle" class="header-title">کۆمکرنا کوینێن T</div>
+            <div class="star-badge">
+                <span id="starCount">0</span>
+                <span class="t-coin">T</span>
+            </div>
+        </div>
+
+        <!-- بەشی Home -->
+        <div class="tab-content active" id="tabHome">
+            <div class="card-home" id="cardContainer"></div>
+        </div>
+
+        <!-- بەشی فۆڵۆوەر -->
+        <div class="tab-content" id="tabFollowers">
+            <div class="profile-banner">
+                <img src="46506ebf45d46c6f379f83eeb4293785.jpg" alt="TikTok" style="width: 45px; height: 45px; border-radius: 12px; object-fit: cover; margin-bottom: 6px; border: 2px solid #fff;">
+                <img id="userAvatar" src="" class="avatar" alt="Avatar">
+                <div id="showUsername" class="display-username">@username</div>
+                <p style="font-size: 12.5px; opacity: 0.9;">فۆڵۆوەری ڕاستەقینە بۆ هەژمارا خۆ زێدە بکە</p>
+            </div>
+            <div class="list-group">
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon">👤</div>
+                        <div>
+                            <div class="pack-title">+5 فۆڵۆوەر</div>
+                            <div class="pack-desc">٥ کەسێن جودا دێ فۆڵۆو کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" onclick="freeOrder('follower', 5, 50, 'تیکتۆک فۆڵۆوەر')">50 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon">👤</div>
+                        <div>
+                            <div class="pack-title">+10 فۆڵۆوەر</div>
+                            <div class="pack-desc">١٠ کەسێن جودا دێ فۆڵۆو کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" onclick="freeOrder('follower', 10, 100, 'تیکتۆک فۆڵۆوەر')">100 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon">👤</div>
+                        <div>
+                            <div class="pack-title">+15 فۆڵۆوەر</div>
+                            <div class="pack-desc">١٥ کەسێن جودا دێ فۆڵۆو کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" onclick="freeOrder('follower', 15, 150, 'تیکتۆک فۆڵۆوەر')">150 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon">👤</div>
+                        <div>
+                            <div class="pack-title">+20 فۆڵۆوەر</div>
+                            <div class="pack-desc">٢٠ کەسێن جودا دێ فۆڵۆو کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" onclick="freeOrder('follower', 20, 200, 'تیکتۆک فۆڵۆوەر')">200 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon">👤</div>
+                        <div>
+                            <div class="pack-title">+100 فۆڵۆوەر</div>
+                            <div class="pack-desc">١٠٠ کەسێن جودا دێ فۆڵۆو کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" onclick="freeOrder('follower', 100, 1000, 'تیکتۆک فۆڵۆوەر')">1000 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon">👤</div>
+                        <div>
+                            <div class="pack-title">+1000 فۆڵۆوەر</div>
+                            <div class="pack-desc">١٠٠٠ کەسێن جودا دێ فۆڵۆو کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" onclick="freeOrder('follower', 1000, 10000, 'تیکتۆک فۆڵۆوەر')">10000 <span class="t-coin">T</span></button>
+                </div>
+            </div>
+        </div>
+
+        <!-- بەشی لایکەکان -->
+        <div class="tab-content" id="tabLikes">
+            <div class="profile-banner" style="background: linear-gradient(135deg, #fe2c55 0%, #d62047 100%); display: flex; flex-direction: column; align-items: center;">
+                <img src="46506ebf45d46c6f379f83eeb4293785.jpg" alt="TikTok" style="width: 42px; height: 42px; border-radius: 12px; object-fit: cover; margin-bottom: 6px; border: 2px solid #fff;">
+                <h3 style="margin-bottom: 4px;">زێدەکرنا لایکان ❤️</h3>
+                <p style="font-size: 12.5px; opacity: 0.95;">لینکی ڤیدیۆیا خۆ دابنێ و پاکێجەکێ هەلبژێرە</p>
+            </div>
+            <div class="direct-link-card">
+                <label style="font-size: 12px; font-weight: 700; color: var(--text-main);">🔗 لینکی پۆست یان ڤیدیۆیا تیکتۆکێ:</label>
+                <input type="text" id="directVideoLinkInput" placeholder="https://www.tiktok.com/@user/video/...">
+            </div>
+            <div class="list-group">
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(254,44,85,0.1); color: var(--accent);">❤️</div>
+                        <div>
+                            <div class="pack-title">+5 لایک</div>
+                            <div class="pack-desc">٥ کەسێن جودا دێ لایک کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: var(--accent);" onclick="submitDirectLike(5, 50)">50 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(254,44,85,0.1); color: var(--accent);">❤️</div>
+                        <div>
+                            <div class="pack-title">+10 لایک</div>
+                            <div class="pack-desc">١٠ کەسێن جودا دێ لایک کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: var(--accent);" onclick="submitDirectLike(10, 100)">100 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(254,44,85,0.1); color: var(--accent);">❤️</div>
+                        <div>
+                            <div class="pack-title">+15 لایک</div>
+                            <div class="pack-desc">١٥ کەسێن جودا دێ لایک کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: var(--accent);" onclick="submitDirectLike(15, 150)">150 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(254,44,85,0.1); color: var(--accent);">❤️</div>
+                        <div>
+                            <div class="pack-title">+20 لایک</div>
+                            <div class="pack-desc">٢٠ کەسێن جودا دێ لایک کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: var(--accent);" onclick="submitDirectLike(20, 200)">200 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(254,44,85,0.1); color: var(--accent);">❤️</div>
+                        <div>
+                            <div class="pack-title">+100 لایک</div>
+                            <div class="pack-desc">١٠٠ کەسێن جودا دێ لایک کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: var(--accent);" onclick="submitDirectLike(100, 1000)">1000 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(254,44,85,0.1); color: var(--accent);">❤️</div>
+                        <div>
+                            <div class="pack-title">+1000 لایک</div>
+                            <div class="pack-desc">١٠٠٠ کەسێن جودا دێ لایک کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: var(--accent);" onclick="submitDirectLike(1000, 10000)">10000 <span class="t-coin">T</span></button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 💬 بەشی کۆمێنتەکان -->
+        <div class="tab-content" id="tabComments">
+            <div class="profile-banner" style="background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%); display: flex; flex-direction: column; align-items: center;">
+                <img src="46506ebf45d46c6f379f83eeb4293785.jpg" alt="TikTok" style="width: 42px; height: 42px; border-radius: 12px; object-fit: cover; margin-bottom: 6px; border: 2px solid #fff;">
+                <h3 style="margin-bottom: 4px;">زێدەکرنا کۆمێنتان 💬</h3>
+                <p style="font-size: 12.5px; opacity: 0.95;">لینکی ڤیدیۆیا خۆ دابنێ و پاکێجەکێ هەلبژێرە</p>
+            </div>
+            <div class="direct-link-card">
+                <label style="font-size: 12px; font-weight: 700; color: var(--text-main);">🔗 لینکی پۆست یان ڤیدیۆیا تیکتۆکێ:</label>
+                <input type="text" id="directCommentLinkInput" placeholder="https://www.tiktok.com/@user/video/...">
+            </div>
+            <div class="list-group">
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(14, 165, 233, 0.1); color: #0ea5e9;">💬</div>
+                        <div>
+                            <div class="pack-title">+5 کۆمێنت</div>
+                            <div class="pack-desc">٥ کەسێن جودا دێ کۆمێنت کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: #0ea5e9;" onclick="submitDirectComment(5, 50)">50 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(14, 165, 233, 0.1); color: #0ea5e9;">💬</div>
+                        <div>
+                            <div class="pack-title">+10 کۆمێنت</div>
+                            <div class="pack-desc">١٠ کەسێن جودا دێ کۆمێنت کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: #0ea5e9;" onclick="submitDirectComment(10, 100)">100 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(14, 165, 233, 0.1); color: #0ea5e9;">💬</div>
+                        <div>
+                            <div class="pack-title">+15 کۆمێنت</div>
+                            <div class="pack-desc">١٥ کەسێن جودا دێ کۆمێنت کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: #0ea5e9;" onclick="submitDirectComment(15, 150)">150 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(14, 165, 233, 0.1); color: #0ea5e9;">💬</div>
+                        <div>
+                            <div class="pack-title">+20 کۆمێنت</div>
+                            <div class="pack-desc">٢٠ کەسێن جودا دێ کۆمێنت کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: #0ea5e9;" onclick="submitDirectComment(20, 200)">200 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(14, 165, 233, 0.1); color: #0ea5e9;">💬</div>
+                        <div>
+                            <div class="pack-title">+100 کۆمێنت</div>
+                            <div class="pack-desc">١٠٠ کەسێن جودا دێ کۆمێنت کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: #0ea5e9;" onclick="submitDirectComment(100, 1000)">1000 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(14, 165, 233, 0.1); color: #0ea5e9;">💬</div>
+                        <div>
+                            <div class="pack-title">+1000 کۆمێنت</div>
+                            <div class="pack-desc">١٠٠٠ کەسێن جودا دێ کۆمێنت کەن</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: #0ea5e9;" onclick="submitDirectComment(1000, 10000)">10000 <span class="t-coin">T</span></button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 📱 بەشی تێلێگرام (مێمبەر / ئەندام) -->
+        <div class="tab-content" id="tabTelegram">
+            <div class="profile-banner" style="background: linear-gradient(135deg, #0088cc 0%, #006699 100%); display: flex; flex-direction: column; align-items: center;">
+                <img src="0f3a350d2b06131126033e75d2e7d481.jpg" alt="Telegram" style="width: 42px; height: 42px; border-radius: 50%; object-fit: cover; margin-bottom: 6px; border: 2px solid #fff;">
+                <h3 style="margin-bottom: 4px;">مێمبەرێن تێلێگرامێ 📱</h3>
+                <p style="font-size: 12.5px; opacity: 0.95;">لینکی کەناڵ یان گرووپی خۆ دابنێ و مێمبەران زێدە بکە</p>
+            </div>
+            <div class="direct-link-card">
+                <label style="font-size: 12px; font-weight: 700; color: var(--text-main);">🔗 لینکی کەناڵ یان گرووپی تێلێگرام:</label>
+                <input type="text" id="directTelegramLinkInput" placeholder="https://t.me/... یا @channel">
+            </div>
+            <div class="list-group">
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(0, 136, 204, 0.1); color: #0088cc;">👥</div>
+                        <div>
+                            <div class="pack-title">+5 مێمبەر</div>
+                            <div class="pack-desc">٥ ئەندامێن ڕاستەقینە بۆ کەناڵێ</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: #0088cc;" onclick="submitTelegramMember(5, 50)">50 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(0, 136, 204, 0.1); color: #0088cc;">👥</div>
+                        <div>
+                            <div class="pack-title">+10 مێمبەر</div>
+                            <div class="pack-desc">١٠ ئەندامێن ڕاستەقینە بۆ کەناڵێ</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: #0088cc;" onclick="submitTelegramMember(10, 100)">100 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(0, 136, 204, 0.1); color: #0088cc;">👥</div>
+                        <div>
+                            <div class="pack-title">+15 مێمبەر</div>
+                            <div class="pack-desc">١٥ ئەندامێن ڕاستەقینە بۆ کەناڵێ</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: #0088cc;" onclick="submitTelegramMember(15, 150)">150 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(0, 136, 204, 0.1); color: #0088cc;">👥</div>
+                        <div>
+                            <div class="pack-title">+20 مێمبەر</div>
+                            <div class="pack-desc">٢٠ ئەندامێن ڕاستەقینە بۆ کەناڵێ</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: #0088cc;" onclick="submitTelegramMember(20, 200)">200 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(0, 136, 204, 0.1); color: #0088cc;">👥</div>
+                        <div>
+                            <div class="pack-title">+100 مێمبەر</div>
+                            <div class="pack-desc">١٠٠ ئەندامێن ڕاستەقینە بۆ کەناڵێ</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: #0088cc;" onclick="submitTelegramMember(100, 1000)">1000 <span class="t-coin">T</span></button>
+                </div>
+                <div class="list-item">
+                    <div class="item-info-pack">
+                        <div class="pack-icon" style="background: rgba(0, 136, 204, 0.1); color: #0088cc;">👥</div>
+                        <div>
+                            <div class="pack-title">+1000 مێمبەر</div>
+                            <div class="pack-desc">١٠٠٠ ئەندامێن ڕاستەقینە بۆ کەناڵێ</div>
+                        </div>
+                    </div>
+                    <button class="btn-price" style="background: #0088cc;" onclick="submitTelegramMember(1000, 10000)">10000 <span class="t-coin">T</span></button>
+                </div>
+            </div>
+        </div>
+
+        <!-- بەشی کڕینی کوین -->
+        <div class="tab-content" id="tabShop">
+            <div class="profile-banner" style="background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);">
+                <h3 style="margin-bottom: 4px;">کڕینا کوینێن T 💳</h3>
+                <p style="font-size: 12.5px; opacity: 0.95;">کۆینێن خۆ زێدە بکە ب بلەزترین شێوە</p>
+            </div>
+            <div class="list-group">
+                <div class="shop-card">
+                    <div style="display:flex; align-items:center; gap:12px;">
+                        <span class="t-coin" style="width:30px; height:30px; font-size:16px;">T</span>
+                        <div>
+                            <div style="font-size: 15px; font-weight: 900;">250 T Coin</div>
+                            <div style="font-size: 11.5px; color: var(--text-sub);">گەهاندنا دەستبەجێ</div>
+                        </div>
+                    </div>
+                    <button class="btn-buy-coin" onclick="buyCoinsTelegram()">3,000 دینار</button>
+                </div>
+                <div class="shop-card">
+                    <div style="display:flex; align-items:center; gap:12px;">
+                        <span class="t-coin" style="width:30px; height:30px; font-size:16px;">T</span>
+                        <div>
+                            <div style="font-size: 15px; font-weight: 900;">750 T Coin</div>
+                            <div style="font-size: 11.5px; color: var(--text-sub);">باشترین ئۆفەر ⭐</div>
+                        </div>
+                    </div>
+                    <button class="btn-buy-coin" onclick="buyCoinsTelegram()">7,000 دینار</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- بەشی ڕێکخستن -->
+        <div class="tab-content" id="tabSettings">
+            <div class="profile-banner">
+                <h3 style="margin-bottom: 4px;">ڕێکخستنێن ئەپێ ⚙️</h3>
+                <p style="font-size: 12.5px; opacity: 0.9;">کۆدی دیاری و دیاریکردنی ڕەنگ (Theme)</p>
+            </div>
+            <div class="direct-link-card" style="margin-top: 14px;">
+                <label style="font-size: 12.5px; font-weight: 800; color: var(--text-main);">🎁 کۆدی دیاری (Redeem Code):</label>
+                <div style="display: flex; gap: 8px; margin-top: 6px;">
+                    <input type="text" id="redeemCodeInput" placeholder="کۆدێ خۆ لێرە بنڤێسە" style="margin: 0; text-transform: uppercase;">
+                    <button class="btn-price" onclick="redeemCode()" style="padding: 10px 16px; border-radius: 10px;">وەرگرتن</button>
+                </div>
+            </div>
+            <div class="list-group">
+                <h4 style="font-size: 14px; margin-top: 4px;">ڕەنگێ ئەپێ هەڵبژێرە:</h4>
+                <div class="theme-select-box">
+                    <div class="theme-card theme-1-preview" onclick="changeTheme('theme-purple-red')">
+                        <span>🟣 Purple and Red</span>
+                        <span id="check-purple-red">✔</span>
+                    </div>
+                    <div class="theme-card theme-2-preview" onclick="changeTheme('theme-black-gold')">
+                        <span>🟡 Black and Gold</span>
+                        <span id="check-black-gold"></span>
+                    </div>
+                    <div class="theme-card theme-3-preview" onclick="changeTheme('theme-white-pink')">
+                        <span>🌸 White and Some Pink</span>
+                        <span id="check-white-pink"></span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- شریتی خوارەوە (Bottom Nav) -->
+        <div class="bottom-nav-wrapper">
+            <div class="bottom-nav">
+                <button class="nav-item active" id="btnNavHome" onclick="switchTab('tabHome', 'کۆمکرنا کوینێن T', this)">
+                    <span class="icon"><span class="t-coin" style="width:15px; height:15px; font-size:8px;">T</span></span>
+                    <span>کۆمکرن</span>
+                </button>
+                <button class="nav-item" id="btnNavFollow" onclick="switchTab('tabFollowers', 'فۆلۆوەرێن تیکتۆکێ', this)">
+                    <span class="icon">👥</span>
+                    <span>فۆلۆوەر</span>
+                </button>
+                <button class="nav-item" id="btnNavLike" onclick="switchTab('tabLikes', 'زێدەکرنا لایکان', this)">
+                    <span class="icon">❤️</span>
+                    <span>لایک</span>
+                </button>
+                <button class="nav-item" id="btnNavComment" onclick="switchTab('tabComments', 'زێدەکرنا کۆمێنتان', this)">
+                    <span class="icon">💬</span>
+                    <span>کۆمێنت</span>
+                </button>
+                <button class="nav-item" id="btnNavTelegram" onclick="switchTab('tabTelegram', 'مێمبەرێن تێلێگرامێ', this)">
+                    <span class="icon"><img src="0f3a350d2b06131126033e75d2e7d481.jpg" alt="Telegram"></span>
+                    <span>تێلێگرام</span>
+                </button>
+                <button class="nav-item" id="btnNavShop" onclick="switchTab('tabShop', 'کڕینا کوینان', this)">
+                    <span class="icon">💳</span>
+                    <span>کڕین</span>
+                </button>
+                <button class="nav-item" id="btnNavSetting" onclick="switchTab('tabSettings', 'ڕێکخستن', this)">
+                    <span class="icon">⚙️</span>
+                    <span>ڕێکخستن</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- پۆپ-ئەپی 3D -->
+    <div class="custom-popup-overlay" id="successPopup">
+        <div class="custom-popup-box">
+            <div class="popup-t-coin">T</div>
+            <h3 class="popup-title" id="popupTitleText">داخوازی هاتە تۆمارکرن!</h3>
+            <p class="popup-message" id="popupMessageText"></p>
+            <button class="popup-btn" onclick="closeSuccessPopup()">باشە</button>
+        </div>
+    </div>
+
+    <script>
+        let currentUser = null;
+        let isSuccessState = true;
+        let pendingActionItem = null;
+        let actionStartTime = 0;
+
+        const TELEGRAM_BOT_TOKEN = "8894605960:AAFHAgowyStNqDH-JQd_j34ZdeGCQjCN-wk";
+        const TELEGRAM_CHAT_ID = "8832347891";
+        const CAMPAIGN_STORAGE_KEY = 'tikfans_stable_final_campaigns';
+
+        // سیستەمێ ئۆنلاین (Real-time Sync) د ناڤبەرا پەنجەرە و مۆبایلا دا
+        window.addEventListener('storage', (e) => {
+            if (e.key === CAMPAIGN_STORAGE_KEY) {
+                loadCurrentItem();
+            }
+        });
+
+        const defaultAppCampaigns = [
+            {
+                id: 1001,
+                username: "@zaakho_ai",
+                type: "follower",
+                link: "https://www.tiktok.com/@zaakho_ai",
+                img: "https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=400",
+                reward: 5,
+                remaining: 50,
+                completedBy: []
+            }
+        ];
+
+        const REDEEM_CODES_DATABASE = {
+            "T0RSE07501": 99999999, // کۆدێ تایبەتێ تە
+            "TURSE89341": 250, "TURSE17420": 250, "TURSE55291": 250, "TURSE38104": 250, "TURSE62947": 250,
+            "TURSE90412": 250, "TURSE44183": 250, "TURSE73019": 250, "TURSE26548": 250, "TURSE81930": 250,
+            "TURSE35721": 250, "TURSE49018": 250, "TURSE68234": 250, "TURSE12984": 250, "TURSE77410": 250,
+            "TURSE93052": 250, "TURSE20194": 250, "TURSE54820": 250, "TURSE31097": 250, "TURSE86431": 250,
+            "TURSE42109": 250, "TURSE60935": 250, "TURSE75812": 250, "TURSE19430": 250, "TURSE98204": 250,
+            "TURSE70184": 750, "TURSE33829": 750, "TURSE91450": 750, "TURSE24910": 750, "TURSE88192": 750,
+            "TURSE46039": 750, "TURSE62718": 750, "TURSE15940": 750, "TURSE79024": 750, "TURSE38401": 750,
+            "TURSE51982": 750, "TURSE94210": 750, "TURSE27384": 750, "TURSE80519": 750, "TURSE66140": 750,
+            "TURSE43928": 750, "TURSE18274": 750, "TURSE59013": 750, "TURSE72491": 750, "TURSE36108": 750,
+            "TURSE90582": 750, "TURSE21840": 750, "TURSE84920": 750, "TURSE47193": 750, "TURSE63018": 750
+        };
+
+        function toggleContinueBtn() {
+            let cb = document.getElementById('acceptRulesCheckbox');
+            let btn = document.getElementById('continueBtn');
+            if (cb.checked) {
+                btn.disabled = false;
+                btn.classList.add('active');
+            } else {
+                btn.disabled = true;
+                btn.classList.remove('active');
+            }
+        }
+
+        function proceedToApp() {
+            localStorage.setItem('tikfans_rules_accepted', 'true');
+            document.getElementById('rulesScreen').style.display = 'none';
+            let savedUser = localStorage.getItem('tikfans_logged_user');
+            if (savedUser) {
+                currentUser = JSON.parse(savedUser);
+                launchApp();
+            } else {
+                document.getElementById('authScreen').style.display = 'flex';
+            }
+        }
+
+        function getDeviceCoins() {
+            let savedCoins = localStorage.getItem('tikfans_device_coins');
+            if (savedCoins === null) {
+                localStorage.setItem('tikfans_device_coins', '150');
+                return 150;
+            }
+            return parseInt(savedCoins, 10);
+        }
+
+        function setDeviceCoins(amount) {
+            localStorage.setItem('tikfans_device_coins', amount.toString());
+            let sc = document.getElementById('starCount');
+            if (sc) sc.innerText = amount;
+        }
+
+        function buyCoinsTelegram() {
+            let textMsg = encodeURIComponent("سلاف من دڤێت کوین بکڕم");
+            window.open(`https://t.me/T_U_R_S_E?text=${textMsg}`, '_blank');
+        }
+
+        function sendTelegramAlert(username, orderType, count, targetLink) {
+            const timeNow = new Date().toLocaleTimeString();
+            const message = `🚨 ئاگاداریا نوی ژ TikFans!%0A%0A👤 بەکارهێنەر: ${username}%0A📦 داخوازی: ${orderType}%0A🔢 ژمارە: ${count}%0A🔗 لینک: ${targetLink}%0A⏰ کات: ${timeNow}`;
+            fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage?chat_id=${TELEGRAM_CHAT_ID}&text=${message}`).catch(e=>{});
+        }
+
+        function showSuccessPopup(title, text, isSuccess = true) {
+            isSuccessState = isSuccess;
+            document.getElementById('popupTitleText').innerText = title;
+            document.getElementById('popupMessageText').innerText = text;
+            document.getElementById('successPopup').style.display = 'flex';
+        }
+
+        function closeSuccessPopup() {
+            document.getElementById('successPopup').style.display = 'none';
+            if (isSuccessState) {
+                switchTab('tabHome', 'کۆمکرنا کوینێن T', document.getElementById('btnNavHome'));
+            }
+        }
+
+        function changeTheme(themeName) {
+            document.body.className = themeName;
+            localStorage.setItem('tikfans_app_theme', themeName);
+            document.getElementById('check-purple-red').innerText = (themeName === 'theme-purple-red') ? '✔' : '';
+            document.getElementById('check-black-gold').innerText = (themeName === 'theme-black-gold') ? '✔' : '';
+            document.getElementById('check-white-pink').innerText = (themeName === 'theme-white-pink') ? '✔' : '';
+        }
+
+        function getCampaigns() {
+            let campaigns = localStorage.getItem(CAMPAIGN_STORAGE_KEY);
+            let parsed = campaigns ? JSON.parse(campaigns) : [];
+            if (!parsed || parsed.length === 0) {
+                parsed = [...defaultAppCampaigns];
+                saveCampaigns(parsed);
+            }
+            return parsed;
+        }
+
+        function saveCampaigns(data) {
+            localStorage.setItem(CAMPAIGN_STORAGE_KEY, JSON.stringify(data));
+        }
+
+        function redeemCode() {
+            let input = document.getElementById('redeemCodeInput');
+            let code = input.value.trim().toUpperCase();
+            if (!code) {
+                showSuccessPopup("ئاگاداری!", "تکایە کۆدی دیاری بنووسە!", false);
+                return;
+            }
+            let usedCodes = JSON.parse(localStorage.getItem('tikfans_used_redeem_codes') || '[]');
+            if (usedCodes.includes(code)) {
+                showSuccessPopup("ئاگاداری!", "تۆ پێشتر ئەم کۆدە بەکارهێناوە!", false);
+                return;
+            }
+            if (REDEEM_CODES_DATABASE[code]) {
+                let rewardCoins = REDEEM_CODES_DATABASE[code];
+                setDeviceCoins(getDeviceCoins() + rewardCoins);
+                usedCodes.push(code);
+                localStorage.setItem('tikfans_used_redeem_codes', JSON.stringify(usedCodes));
+                input.value = "";
+                showSuccessPopup("پیرۆزە!", `بەسەرکەوتوویی ${rewardCoins} کۆینی T بۆ هەژمارەکەت زیادکرا!`, true);
+            } else {
+                showSuccessPopup("هەڵە!", "ئەم کۆدە هەڵەیە یان بەسەرچووە!", false);
+            }
+        }
+
+        function handleLogin() {
+            let userField = document.getElementById('authUsername').value.trim();
+            if (!userField) {
+                showSuccessPopup("ئاگاداری!", "تکایە ناڤێ تیکتۆکا خۆ بنڤێسە!", false);
+                return;
+            }
+            let pureUser = userField.replace('@', '').toLowerCase();
+            currentUser = {
+                username: "@" + pureUser,
+                avatar: "https://unavatar.io/tiktok/" + pureUser
+            };
+            localStorage.setItem('tikfans_logged_user', JSON.stringify(currentUser));
+            launchApp();
+        }
+
+        function launchApp() {
+            document.getElementById('authScreen').style.display = 'none';
+            document.getElementById('appScreen').style.display = 'flex';
+            document.getElementById('showUsername').innerText = currentUser.username;
+            document.getElementById('userAvatar').src = currentUser.avatar;
+            document.getElementById('starCount').innerText = getDeviceCoins();
+            loadCurrentItem();
+        }
+
+        function logout() {
+            localStorage.removeItem('tikfans_logged_user');
+            currentUser = null;
+            document.getElementById('appScreen').style.display = 'none';
+            document.getElementById('authScreen').style.display = 'flex';
+        }
+
+        function freeOrder(type, quantity, cost, labelTitle) {
+            let currentCoins = getDeviceCoins();
+            if (currentCoins < cost) {
+                showSuccessPopup("ئاگاداری!", `کوینێن تە بەس نینن! پێتڤیە ل دەستپێکێ ${cost} کوینێن T کۆم بکەی.`, false);
+                return;
+            }
+            let campaigns = getCampaigns();
+            let targetLink = "https://www.tiktok.com/" + currentUser.username;
+            setDeviceCoins(currentCoins - cost);
+            campaigns.unshift({
+                id: Date.now(),
+                username: currentUser.username,
+                type: type,
+                link: targetLink,
+                img: currentUser.avatar,
+                reward: 5,
+                remaining: quantity,
+                completedBy: []
+            });
+            saveCampaigns(campaigns);
+            loadCurrentItem();
+            sendTelegramAlert(currentUser.username, labelTitle, quantity, targetLink);
+            showSuccessPopup("داخوازی هاتە تۆمارکرن!", `داخوازیا تە سەرکەوتوو بوو و ل سەر هەمیان دیار بوو!`, true);
+        }
+
+        async function submitDirectLike(quantity, cost) {
+            let input = document.getElementById('directVideoLinkInput');
+            let link = input.value.trim();
+            if (!link) {
+                showSuccessPopup("ئاگاداری!", "تکایە لینکی ڤیدیۆیا تیکتۆکێ بنووسە!", false);
+                return;
+            }
+            let currentCoins = getDeviceCoins();
+            if (currentCoins < cost) {
+                showSuccessPopup("ئاگاداری!", `کوینێن تە بەس نینن!`, false);
+                return;
+            }
+            setDeviceCoins(currentCoins - cost);
+            let coverImg = currentUser.avatar;
+            try {
+                let res = await fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(link)}`);
+                let data = await res.json();
+                if (data && data.thumbnail_url) coverImg = data.thumbnail_url;
+            } catch(e) {}
+            let campaigns = getCampaigns();
+            campaigns.unshift({
+                id: Date.now(),
+                username: currentUser.username,
+                type: "like",
+                link: link,
+                img: coverImg,
+                reward: 5,
+                remaining: quantity,
+                completedBy: []
+            });
+            saveCampaigns(campaigns);
+            loadCurrentItem();
+            sendTelegramAlert(currentUser.username, 'تیکتۆک لایک', quantity, link);
+            input.value = "";
+            showSuccessPopup("داخوازی هاتە تۆمارکرن!", `سەرکەوتوو بوو و ل سەر هەمیان دیار بوو!`, true);
+        }
+
+        async function submitDirectComment(quantity, cost) {
+            let input = document.getElementById('directCommentLinkInput');
+            let link = input.value.trim();
+            if (!link) {
+                showSuccessPopup("ئاگاداری!", "تکایە لینکی ڤیدیۆیا تیکتۆکێ بنووسە!", false);
+                return;
+            }
+            let currentCoins = getDeviceCoins();
+            if (currentCoins < cost) {
+                showSuccessPopup("ئاگاداری!", `کوینێن تە بەس نینن!`, false);
+                return;
+            }
+            setDeviceCoins(currentCoins - cost);
+            let coverImg = currentUser.avatar;
+            try {
+                let res = await fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(link)}`);
+                let data = await res.json();
+                if (data && data.thumbnail_url) coverImg = data.thumbnail_url;
+            } catch(e) {}
+            let campaigns = getCampaigns();
+            campaigns.unshift({
+                id: Date.now(),
+                username: currentUser.username,
+                type: "comment",
+                link: link,
+                img: coverImg,
+                reward: 5,
+                remaining: quantity,
+                completedBy: []
+            });
+            saveCampaigns(campaigns);
+            loadCurrentItem();
+            sendTelegramAlert(currentUser.username, 'تیکتۆک کۆمێنت', quantity, link);
+            input.value = "";
+            showSuccessPopup("داخوازی هاتە تۆمارکرن!", `سەرکەوتوو بوو و ل سەر هەمیان دیار بوو!`, true);
+        }
+
+        function submitTelegramMember(quantity, cost) {
+            let input = document.getElementById('directTelegramLinkInput');
+            let link = input.value.trim();
+            if (!link) {
+                showSuccessPopup("ئاگاداری!", "تکایە لینکی تێلێگرام بنووسە!", false);
+                return;
+            }
+            let currentCoins = getDeviceCoins();
+            if (currentCoins < cost) {
+                showSuccessPopup("ئاگاداری!", `کوینێن تە بەس نینن!`, false);
+                return;
+            }
+            setDeviceCoins(currentCoins - cost);
+            sendTelegramAlert(currentUser.username, 'تێلێگرام مێمبەر', quantity, link);
+            input.value = "";
+            showSuccessPopup("داخوازی هاتە تۆمارکرن!", `داخوازیا مێمبەرێن تێلێگرام بۆ (${quantity} ئەندام) ب سەرکەفتیانە ثبت بوو!`, true);
+        }
+
+        function loadCurrentItem() {
+            let campaigns = getCampaigns();
+            let container = document.getElementById('cardContainer');
+            if (!campaigns || campaigns.length === 0) {
+                container.innerHTML = `
+                    <div style="font-size: 38px; margin-bottom: 10px; opacity: 0.6;">📭</div>
+                    <h3 style="font-size: 15px; font-weight: 800; margin-bottom: 4px;">چ داواکاری نەماینە!</h3>
+                    <p style="font-size: 12px; color: var(--text-sub);">داخوازیا فۆڵۆوەر یان لایک بکە.</p>
+                `;
+                return;
+            }
+            let item = campaigns[0];
+            let actionText = "ئەنجامبدە";
+            if (item.type === 'follower') actionText = "فۆڵۆو بکە";
+            else if (item.type === 'like') actionText = "لایک بکە";
+            else if (item.type === 'comment') actionText = "کۆمێنت بنڤێسە";
+
+            container.innerHTML = `
+                <img src="${item.img}" class="target-img" alt="Target">
+                <div class="target-username">${item.username}</div>
+                <div class="action-btns">
+                    <button class="btn-skip" onclick="skipItem()">تێپەڕین</button>
+                    <button class="btn-action" id="actionBtn" onclick="doAction()">${actionText} (+${item.reward} <span class="t-coin">T</span>)</button>
+                </div>
+            `;
+        }
+
+        function doAction() {
+            let campaigns = getCampaigns();
+            if (campaigns.length === 0) return;
+            let item = campaigns[0];
+            if (item.username.toLowerCase() === currentUser.username.toLowerCase()) {
+                showSuccessPopup("ئاگاداری!", "ناتوانی ئەکاونتی خۆت ئەنجام بدەیت!", false);
+                return skipItem();
+            }
+            let btn = document.getElementById('actionBtn');
+            btn.innerHTML = `چاوەڕوانبە...`;
+            btn.disabled = true;
+            pendingActionItem = item;
+            actionStartTime = Date.now();
+            window.open(item.link, '_blank');
+            setTimeout(() => {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = `پشکنین و وەرگرتن ✔`;
+                    btn.onclick = verifyActionCompletion;
+                }
+            }, 1000);
+        }
+
+        function verifyActionCompletion() {
+            if (!pendingActionItem) return;
+            let timeSpent = (Date.now() - actionStartTime) / 1000;
+            if (timeSpent < 4) {
+                showSuccessPopup("ئاگاداری!", "تکایە سەرەتا کردارەکە لە تیکتۆک ئەنجام بدە پاشان بگەڕێوە!", false);
+                return;
+            }
+            let campaigns = getCampaigns();
+            let item = pendingActionItem;
+            setDeviceCoins(getDeviceCoins() + item.reward);
+            if (!item.completedBy) item.completedBy = [];
+            item.completedBy.push(currentUser.username.toLowerCase());
+            item.remaining--;
+            if (item.remaining <= 0) campaigns.shift();
+            else campaigns[0] = item;
+            saveCampaigns(campaigns);
+            pendingActionItem = null;
+            showSuccessPopup("پیرۆزە!", `+${item.reward} کۆینی T بۆ هەژمارەکەت زیادکرا!`, true);
+            loadCurrentItem();
+        }
+
+        function skipItem() {
+            let campaigns = getCampaigns();
+            if (campaigns.length <= 1) return;
+            let skipped = campaigns.shift();
+            campaigns.push(skipped);
+            saveCampaigns(campaigns);
+            loadCurrentItem();
+        }
+
+        function switchTab(tabId, title, btn) {
+            document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
+            document.getElementById(tabId).classList.add('active');
+            if (btn) btn.classList.add('active');
+            document.getElementById('headerTitle').innerText = title;
+        }
+
+        window.onload = function() {
+            let savedTheme = localStorage.getItem('tikfans_app_theme') || 'theme-purple-red';
+            changeTheme(savedTheme);
+            let rulesAccepted = localStorage.getItem('tikfans_rules_accepted');
+            if (!rulesAccepted) {
+                document.getElementById('rulesScreen').style.display = 'flex';
+            } else {
+                document.getElementById('rulesScreen').style.display = 'none';
+                let savedUser = localStorage.getItem('tikfans_logged_user');
+                if (savedUser) {
+                    currentUser = JSON.parse(savedUser);
+                    launchApp();
+                } else {
+                    document.getElementById('authScreen').style.display = 'flex';
+                }
+            }
+        };
+    </script>
+</body>
+</html>
